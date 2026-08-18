@@ -11,6 +11,13 @@ this project uses [Semantic Versioning](https://semver.org/).
   rebuilds, recoverable upgrades, and automatic launch.
 - Reset-aware routing that prioritizes weekly quota at risk of expiring and
   gives a bounded boost to subscriptions with banked usage resets.
+- Compatibility with official ChatGPT `26.814.41407` build `6720`, including
+  its revised profile, Plugins, updater, thread-summary, and Computer Use layouts.
+
+### Fixed
+
+- Ad-hoc builds now remove the team-restricted push-notification entitlement so
+  macOS can launch the independently signed Electron runtime.
 
 ## [0.1.0] - 2026-08-15
 

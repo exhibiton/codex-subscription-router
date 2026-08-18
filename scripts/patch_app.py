@@ -50,9 +50,21 @@ TESTED_SOURCE_BUILDS = {
         "26.803.61601",
         "6396",
     ): "d5a44ed9e2f1db5f81dbbe85408aed256f3203c5b16f00817bb9d7cd941343cf",
+    (
+        "26.814.41407",
+        "6720",
+    ): "8fba32f8baa6d984b0f0f4149d3da46221e3adb3b52836f85fe65e31e655a8c0",
 }
-EXPECTED_CUA_IDENTIFIER_REPLACEMENTS = 49
-EXPECTED_ASAR_CUA_IDENTIFIER_REPLACEMENTS = 17
+BUILD_26_803 = ("26.803.61601", "6396")
+BUILD_26_814 = ("26.814.41407", "6720")
+EXPECTED_CUA_IDENTIFIER_REPLACEMENTS = {
+    BUILD_26_803: 49,
+    BUILD_26_814: 99,
+}
+EXPECTED_ASAR_CUA_IDENTIFIER_REPLACEMENTS = {
+    BUILD_26_803: 17,
+    BUILD_26_814: 20,
+}
 
 
 def parse_args() -> argparse.Namespace:
@@ -297,7 +309,11 @@ def retire_stale_cached_computer_use_app() -> None:
     print(f"Stale cached Computer Use helper moved to {backup}")
 
 
-def patch_computer_use_identity(app: Path, team_identifier: str | None) -> None:
+def patch_computer_use_identity(
+    app: Path,
+    team_identifier: str | None,
+    source_build: tuple[str, str],
+) -> None:
     """Give the copied CUA service an independent identity and trusted callers."""
     package = computer_use_package(app)
     service = package / "Codex Computer Use.app"
@@ -316,10 +332,14 @@ def patch_computer_use_identity(app: Path, team_identifier: str | None) -> None:
                 OPENAI_COMPUTER_USE_BUNDLE_IDENTIFIER,
                 COMPUTER_USE_BUNDLE_IDENTIFIER,
             )
-    if identifier_replacements != EXPECTED_CUA_IDENTIFIER_REPLACEMENTS:
+    expected_identifier_replacements = EXPECTED_CUA_IDENTIFIER_REPLACEMENTS.get(
+        source_build,
+        EXPECTED_CUA_IDENTIFIER_REPLACEMENTS[BUILD_26_803],
+    )
+    if identifier_replacements != expected_identifier_replacements:
         raise RuntimeError(
             "expected "
-            f"{EXPECTED_CUA_IDENTIFIER_REPLACEMENTS} Computer Use identity "
+            f"{expected_identifier_replacements} Computer Use identity "
             f"references, found {identifier_replacements}"
         )
 
@@ -374,7 +394,9 @@ def patch_computer_use_identity(app: Path, team_identifier: str | None) -> None:
     executable.write_bytes(binary.replace(original_bundle_id, replacement_bundle_id))
 
 
-def patch_asar_computer_use_identity(extracted: Path) -> None:
+def patch_asar_computer_use_identity(
+    extracted: Path, source_build: tuple[str, str]
+) -> None:
     """Keep desktop launch, temp-file, and service references on the new CUA ID."""
     replacements = 0
     for candidate in extracted.rglob("*"):
@@ -384,10 +406,14 @@ def patch_asar_computer_use_identity(extracted: Path) -> None:
                 OPENAI_COMPUTER_USE_BUNDLE_IDENTIFIER,
                 COMPUTER_USE_BUNDLE_IDENTIFIER,
             )
-    if replacements != EXPECTED_ASAR_CUA_IDENTIFIER_REPLACEMENTS:
+    expected_replacements = EXPECTED_ASAR_CUA_IDENTIFIER_REPLACEMENTS.get(
+        source_build,
+        EXPECTED_ASAR_CUA_IDENTIFIER_REPLACEMENTS[BUILD_26_803],
+    )
+    if replacements != expected_replacements:
         raise RuntimeError(
             "expected "
-            f"{EXPECTED_ASAR_CUA_IDENTIFIER_REPLACEMENTS} Computer Use references "
+            f"{expected_replacements} Computer Use references "
             f"in app.asar, found {replacements}"
         )
 
@@ -415,6 +441,7 @@ def sign_native_code_tree(root: Path, identity: str) -> None:
 
 TEAM_SCOPED_ENTITLEMENTS = (
     "com.apple.application-identifier",
+    "com.apple.developer.aps-environment",
     "com.apple.developer.team-identifier",
     "com.apple.security.application-groups",
     "keychain-access-groups",
@@ -613,11 +640,14 @@ def sign_computer_use_code(
 
 
 def sign_independent_app(
-    app: Path, identity: str, team_identifier: str | None
+    app: Path,
+    identity: str,
+    team_identifier: str | None,
+    source_build: tuple[str, str],
 ) -> None:
     """Apply one stable identity throughout the modified Electron bundle."""
     computer_use_entitlements = capture_computer_use_entitlements(app)
-    patch_computer_use_identity(app, team_identifier)
+    patch_computer_use_identity(app, team_identifier, source_build)
     sign_computer_use_code(app, identity, computer_use_entitlements)
     run(
         [
@@ -709,7 +739,9 @@ def ensure_asar_tool() -> Path:
     return asar
 
 
-def patch_renderer(extracted: Path, token: str) -> None:
+def patch_renderer(
+    extracted: Path, token: str, source_build: tuple[str, str]
+) -> None:
     webview = extracted / "webview"
     index_path = webview / "index.html"
     index = index_path.read_text(encoding="utf-8")
@@ -735,45 +767,104 @@ def patch_renderer(extracted: Path, token: str) -> None:
         raise RuntimeError("source app already contains the Codex multiplexer menu")
 
     component = (PROJECT_ROOT / "ui" / "account-menu.js").read_text(encoding="utf-8")
+    if source_build == BUILD_26_803:
+        component_anchor = "function wXc({sidebarFooter:e,triggerButton:t})"
+    else:
+        component_anchor = (
+            "function DIl(e){let t=(0,MIl.c)(253),"
+            "{sidebarFooter:n,triggerButton:r}=e"
+        )
+        component_symbol_replacements = {
+            "e7": "d7",
+            "kXc": "NIl",
+            "QLs": "kxc",
+            "_H": "rL",
+            "S2": "O3",
+            "BW": "Tz",
+        }
+        for original, replacement in component_symbol_replacements.items():
+            pattern = rf"(?<![\w$]){re.escape(original)}(?![\w$])"
+            component, replacements = re.subn(pattern, replacement, component)
+            if replacements == 0:
+                raise RuntimeError(
+                    f"could not adapt renderer symbol {original} for build 6720"
+                )
+        component_literal_replacements = {
+            "Lo(Q)": "Ss(Q)",
+            "CH.Separator": "lL.Separator",
+            "onSelect: () => Tz(modalScope, CodexMuxUsageModal, {}),":
+                "onClick: () => Tz(modalScope, CodexMuxUsageModal, {}),",
+            "onSelect: copyCodeAndContinue,": "onClick: copyCodeAndContinue,",
+            "onSelect: addSubscription,": "onClick: addSubscription,",
+        }
+        for original, replacement in component_literal_replacements.items():
+            if original not in component:
+                raise RuntimeError(
+                    f"could not adapt renderer expression {original} for build 6720"
+                )
+            component = component.replace(original, replacement)
+        component, replacements = re.subn(
+            r"(?<![\w$])lt\(\)", "ct()", component
+        )
+        if replacements == 0:
+            raise RuntimeError(
+                "could not adapt renderer query client symbol lt for build 6720"
+            )
     component = component.replace("__CODEX_MUX_CONTROL_PORT__", str(CONTROL_PORT))
     component = component.replace("__CODEX_MUX_CONTROL_TOKEN__", token)
-    component_anchor = "function wXc({sidebarFooter:e,triggerButton:t})"
     if bundle.count(component_anchor) != 1:
         raise RuntimeError("could not find the native ChatGPT profile menu component")
     bundle = bundle.replace(component_anchor, component + "\n" + component_anchor, 1)
 
-    plugin_rpc_mapping_anchors = (
-        '"list-apps":q9((e,{priority:t,source:n,timeoutMs:r,trace:i,...a})=>'
-        "e.sendRequest(`app/list`,a,",
-        '"list-installed-apps":q9((e,t)=>e.sendRequest(`app/installed`,t))',
-        '"read-apps":q9((e,t)=>e.sendRequest(`app/read`,t))',
-        '"login-mcp-server":q9((e,t)=>'
-        "e.sendRequest(`mcpServer/oauth/login`,t))",
-        '"list-mcp-server-status":K9((e,{priority:t,source:n,timeoutMs:r,'
-        "trace:i,...a})=>e.listMcpServers(a,",
-        "listMcpServers(e,t){let n=JSON.stringify({options:t,params:e})",
-        "let i=this.sendRequest(`mcpServerStatus/list`,e,t);",
-    )
-    for mapping_anchor in plugin_rpc_mapping_anchors:
-        if bundle.count(mapping_anchor) != 1:
-            raise RuntimeError(
-                "could not verify the native Plugins request-to-RPC mapping"
-            )
-
-    app_server_request_anchor = (
-        "function gm(e,t,n){return n==null?h6e.sendRequest(e,t):"
-        "h6e.sendRequest(e,t,n)}"
-    )
+    if source_build == BUILD_26_803:
+        plugin_rpc_mapping_anchors = (
+            '"list-apps":q9((e,{priority:t,source:n,timeoutMs:r,trace:i,...a})=>'
+            "e.sendRequest(`app/list`,a,",
+            '"list-installed-apps":q9((e,t)=>e.sendRequest(`app/installed`,t))',
+            '"read-apps":q9((e,t)=>e.sendRequest(`app/read`,t))',
+            '"login-mcp-server":q9((e,t)=>'
+            "e.sendRequest(`mcpServer/oauth/login`,t))",
+            '"list-mcp-server-status":K9((e,{priority:t,source:n,timeoutMs:r,'
+            "trace:i,...a})=>e.listMcpServers(a,",
+            "listMcpServers(e,t){let n=JSON.stringify({options:t,params:e})",
+            "let i=this.sendRequest(`mcpServerStatus/list`,e,t);",
+        )
+        for mapping_anchor in plugin_rpc_mapping_anchors:
+            if bundle.count(mapping_anchor) != 1:
+                raise RuntimeError(
+                    "could not verify the native Plugins request-to-RPC mapping"
+                )
+        app_server_request_anchor = (
+            "function gm(e,t,n){return n==null?h6e.sendRequest(e,t):"
+            "h6e.sendRequest(e,t,n)}"
+        )
+        app_server_request_replacement = (
+            "function gm(e,t,n){let r=codexMuxScopePluginRequest(e,t);"
+            "return n==null?h6e.sendRequest(e,r):h6e.sendRequest(e,r,n)}"
+        )
+    else:
+        app_server_request_anchor = (
+            "async sendRequest(e,t,n){if(this.dispatchMessage==null)throw Error("
+            "`AppServerRequestClient is missing a message dispatcher`);"
+        )
+        app_server_request_replacement = (
+            "async sendRequest(e,t,n){t=codexMuxScopePluginRequest(e,t);"
+            "if(this.dispatchMessage==null)throw Error("
+            "`AppServerRequestClient is missing a message dispatcher`);"
+        )
     if bundle.count(app_server_request_anchor) != 1:
         raise RuntimeError("could not find the native app-server request bridge")
     bundle = bundle.replace(
         app_server_request_anchor,
-        "function gm(e,t,n){let r=codexMuxScopePluginRequest(e,t);"
-        "return n==null?h6e.sendRequest(e,r):h6e.sendRequest(e,r,n)}",
+        app_server_request_replacement,
         1,
     )
 
-    profile_query_anchor = "let e=await T_.safeGet(`/wham/profiles/me`)"
+    profile_query_anchor = (
+        "let e=await T_.safeGet(`/wham/profiles/me`)"
+        if source_build == BUILD_26_803
+        else "let e=await Hv.safeGet(`/wham/profiles/me`)"
+    )
     if bundle.count(profile_query_anchor) != 1:
         raise RuntimeError("could not find the native profile stats request")
     bundle = bundle.replace(
@@ -783,53 +874,98 @@ def patch_renderer(extracted: Path, token: str) -> None:
         1,
     )
 
-    native_usage_modal_anchor = "function QLs(e){"
+    native_usage_modal_anchor = (
+        "function QLs(e){"
+        if source_build == BUILD_26_803
+        else "function kxc(e){"
+    )
     if bundle.count(native_usage_modal_anchor) != 1:
         raise RuntimeError("could not find the native Usage modal component")
     bundle = bundle.replace(
         native_usage_modal_anchor,
-        "function QLs(e){CodexMuxUseResetAccountState();",
+        native_usage_modal_anchor + "CodexMuxUseResetAccountState();",
         1,
     )
 
-    reset_query_anchor = (
-        "function l6r(){let e=(0,$F.c)(1),t;return "
-        "e[0]===Symbol.for(`react.memo_cache_sentinel`)?"
-        "(t={queryKey:[`rate-limit-reset-credits`],queryFn:u6r,"
-        "refetchInterval:vm.ONE_MINUTE,staleTime:vm.FIVE_SECONDS},e[0]=t):"
-        "t=e[0],Lt(t)}"
-    )
+    if source_build == BUILD_26_803:
+        reset_query_anchor = (
+            "function l6r(){let e=(0,$F.c)(1),t;return "
+            "e[0]===Symbol.for(`react.memo_cache_sentinel`)?"
+            "(t={queryKey:[`rate-limit-reset-credits`],queryFn:u6r,"
+            "refetchInterval:vm.ONE_MINUTE,staleTime:vm.FIVE_SECONDS},e[0]=t):"
+            "t=e[0],Lt(t)}"
+        )
+        reset_query_replacement = (
+            "function l6r(){let e=window.__codexMuxResetAccountId;return Lt({"
+            "queryKey:[`rate-limit-reset-credits`,e??`primary`],"
+            "queryFn:e?()=>codexMuxRateLimitResets(e):u6r,"
+            "refetchInterval:vm.ONE_MINUTE,staleTime:vm.FIVE_SECONDS})}"
+        )
+    else:
+        reset_query_anchor = (
+            "function A_a(){let e=(0,fH.c)(1),t;return "
+            "e[0]===Symbol.for(`react.memo_cache_sentinel`)?"
+            "(t={queryKey:[`rate-limit-reset-credits`],queryFn:j_a,"
+            "refetchInterval:Lp.ONE_MINUTE,staleTime:Lp.FIVE_SECONDS},e[0]=t):"
+            "t=e[0],It(t)}"
+        )
+        reset_query_replacement = (
+            "function A_a(){let e=window.__codexMuxResetAccountId;return It({"
+            "queryKey:[`rate-limit-reset-credits`,e??`primary`],"
+            "queryFn:e?()=>codexMuxRateLimitResets(e):j_a,"
+            "refetchInterval:Lp.ONE_MINUTE,staleTime:Lp.FIVE_SECONDS})}"
+        )
     if bundle.count(reset_query_anchor) != 1:
         raise RuntimeError("could not find the native reset-credit query")
     bundle = bundle.replace(
         reset_query_anchor,
-        "function l6r(){let e=window.__codexMuxResetAccountId;return Lt({"
-        "queryKey:[`rate-limit-reset-credits`,e??`primary`],"
-        "queryFn:e?()=>codexMuxRateLimitResets(e):u6r,"
-        "refetchInterval:vm.ONE_MINUTE,staleTime:vm.FIVE_SECONDS})}",
+        reset_query_replacement,
         1,
     )
 
-    reset_mutation_anchor = (
-        "function d6r(){let e=(0,$F.c)(3),t=lt(),n=zO(),r;return "
-        "e[0]!==n||e[1]!==t?(r={mutationFn:f6r,onSuccess:(e,r)=>{"
-        "let{creditId:i}=r,a=e.code;if(a===`reset`||a===`already_redeemed`){"
-        "let n=e.code===`reset`?e.credit?.id??i:i;"
-        "t.setQueryData([`rate-limit-reset-credits`],e=>F3r(e,a,n))}"
-        "Promise.all([n([`rate-limit-status`]),n([`rate-limit-reset-credits`])])}},"
-        "e[0]=n,e[1]=t,e[2]=r):r=e[2],$t(r)}"
-    )
+    if source_build == BUILD_26_803:
+        reset_mutation_anchor = (
+            "function d6r(){let e=(0,$F.c)(3),t=lt(),n=zO(),r;return "
+            "e[0]!==n||e[1]!==t?(r={mutationFn:f6r,onSuccess:(e,r)=>{"
+            "let{creditId:i}=r,a=e.code;if(a===`reset`||a===`already_redeemed`){"
+            "let n=e.code===`reset`?e.credit?.id??i:i;"
+            "t.setQueryData([`rate-limit-reset-credits`],e=>F3r(e,a,n))}"
+            "Promise.all([n([`rate-limit-status`]),n([`rate-limit-reset-credits`])])}},"
+            "e[0]=n,e[1]=t,e[2]=r):r=e[2],$t(r)}"
+        )
+        reset_mutation_replacement = (
+            "function d6r(){let e=lt(),t=zO(),n=window.__codexMuxResetAccountId,"
+            "r=[`rate-limit-reset-credits`,n??`primary`];return $t({"
+            "mutationFn:n?i=>codexMuxConsumeRateLimitReset(n,i):f6r,"
+            "onSuccess:(n,i)=>{let{creditId:a}=i,o=n.code;"
+            "if(o===`reset`||o===`already_redeemed`){let t=o===`reset`?"
+            "n.credit?.id??a:a;e.setQueryData(r,e=>F3r(e,o,t))}"
+            "Promise.all([t([`rate-limit-status`]),t(r)])}})}"
+        )
+    else:
+        reset_mutation_anchor = (
+            "function M_a(){let e=(0,fH.c)(3),t=ct(),n=Lb(),r;return "
+            "e[0]!==n||e[1]!==t?(r={mutationFn:N_a,onSuccess:(e,r)=>{"
+            "let{creditId:i}=r,a=e.code;if(a===`reset`||a===`already_redeemed`){"
+            "let n=e.code===`reset`?e.credit?.id??i:i;"
+            "t.setQueryData([`rate-limit-reset-credits`],e=>n_a(e,a,n))}"
+            "Promise.all([n([`rate-limit-status`]),n([`rate-limit-reset-credits`])])}},"
+            "e[0]=n,e[1]=t,e[2]=r):r=e[2],Qt(r)}"
+        )
+        reset_mutation_replacement = (
+            "function M_a(){let e=ct(),t=Lb(),n=window.__codexMuxResetAccountId,"
+            "r=[`rate-limit-reset-credits`,n??`primary`];return Qt({"
+            "mutationFn:n?i=>codexMuxConsumeRateLimitReset(n,i):N_a,"
+            "onSuccess:(n,i)=>{let{creditId:a}=i,o=n.code;"
+            "if(o===`reset`||o===`already_redeemed`){let t=o===`reset`?"
+            "n.credit?.id??a:a;e.setQueryData(r,e=>n_a(e,o,t))}"
+            "Promise.all([t([`rate-limit-status`]),t(r)])}})}"
+        )
     if bundle.count(reset_mutation_anchor) != 1:
         raise RuntimeError("could not find the native reset-credit mutation")
     bundle = bundle.replace(
         reset_mutation_anchor,
-        "function d6r(){let e=lt(),t=zO(),n=window.__codexMuxResetAccountId,"
-        "r=[`rate-limit-reset-credits`,n??`primary`];return $t({"
-        "mutationFn:n?i=>codexMuxConsumeRateLimitReset(n,i):f6r,"
-        "onSuccess:(n,i)=>{let{creditId:a}=i,o=n.code;"
-        "if(o===`reset`||o===`already_redeemed`){let t=o===`reset`?"
-        "n.credit?.id??a:a;e.setQueryData(r,e=>F3r(e,o,t))}"
-        "Promise.all([t([`rate-limit-status`]),t(r)])}})}",
+        reset_mutation_replacement,
         1,
     )
 
@@ -842,40 +978,63 @@ def patch_renderer(extracted: Path, token: str) -> None:
         1,
     )
 
-    usage_header_anchor = (
-        "let ve;t[46]===ge?ve=t[47]:"
-        "(ve=(0,k2.jsxs)(LL,{children:[ge,_e]}),t[46]=ge,t[47]=ve);"
-    )
+    if source_build == BUILD_26_803:
+        usage_header_anchor = (
+            "let ve;t[46]===ge?ve=t[47]:"
+            "(ve=(0,k2.jsxs)(LL,{children:[ge,_e]}),t[46]=ge,t[47]=ve);"
+        )
+        usage_header_replacement = (
+            "let ve=(0,k2.jsxs)(LL,{children:[ge,_e,"
+            "window.__codexMuxResetAccountSelector??null]});"
+        )
+        usage_anchor = "usageItems:Ge"
+        usage_replacement = "usageItems:(0,e7.jsx)(CodexMuxAccountMenu,{})"
+        open_change_anchors = (
+            "triggerButton:Ke,onOpenChange:o,children:(0,e7.jsx)(bXc",
+            "return(0,e7.jsx)(vH,{open:a,onOpenChange:o,contentWidth:`panel`",
+        )
+        open_change_name = "o"
+    else:
+        usage_header_anchor = (
+            "let _e;t[46]===he?_e=t[47]:"
+            "(_e=(0,N2.jsxs)(bz,{children:[he,ge]}),t[46]=he,t[47]=_e);"
+        )
+        usage_header_replacement = (
+            "let _e=(0,N2.jsxs)(bz,{children:[he,ge,"
+            "window.__codexMuxResetAccountSelector??null]});"
+        )
+        usage_anchor = "usageItems:Ct"
+        usage_replacement = "usageItems:(0,d7.jsx)(CodexMuxAccountMenu,{})"
+        open_change_anchors = (
+            "triggerButton:Dt,onOpenChange:l,children:P",
+            "(0,d7.jsx)(iL,{open:s,onOpenChange:l,contentWidth:`panel`",
+        )
+        open_change_name = "l"
     if bundle.count(usage_header_anchor) != 1:
         raise RuntimeError("could not find the native Usage sheet header")
     bundle = bundle.replace(
         usage_header_anchor,
-        "let ve=(0,k2.jsxs)(LL,{children:[ge,_e,"
-        "window.__codexMuxResetAccountSelector??null]});",
+        usage_header_replacement,
         1,
     )
 
-    usage_anchor = "usageItems:Ge"
     if bundle.count(usage_anchor) != 1:
         raise RuntimeError("could not find the native ChatGPT usage menu slot")
     bundle = bundle.replace(
         usage_anchor,
-        "usageItems:(0,e7.jsx)(CodexMuxAccountMenu,{})",
+        usage_replacement,
         1,
     )
 
-    open_change_anchors = (
-        "triggerButton:Ke,onOpenChange:o,children:(0,e7.jsx)(bXc",
-        "return(0,e7.jsx)(vH,{open:a,onOpenChange:o,contentWidth:`panel`",
-    )
     for anchor in open_change_anchors:
         if bundle.count(anchor) != 1:
             raise RuntimeError("could not find a native profile menu open-state hook")
         bundle = bundle.replace(
             anchor,
             anchor.replace(
-                "onOpenChange:o",
-                "onOpenChange:CodexMuxProfileMenuOpenChange(o)",
+                f"onOpenChange:{open_change_name}",
+                "onOpenChange:CodexMuxProfileMenuOpenChange("
+                f"{open_change_name})",
             ),
             1,
         )
@@ -902,43 +1061,63 @@ def patch_renderer(extracted: Path, token: str) -> None:
         )
     profile_bundle_path = profile_bundles[0]
     profile_bundle = profile_bundle_path.read_text(encoding="utf-8")
-    profile_avatar_anchor = (
-        "children:[(0,$.jsxs)(`div`,{className:`relative mb-4 size-20`,children:["
-    )
-    if profile_bundle.count(profile_avatar_anchor) != 1:
-        raise RuntimeError("could not find the native Profile avatar")
-    profile_bundle = profile_bundle.replace(
-        profile_avatar_anchor,
-        "children:[globalThis.CodexMuxProfileAvatarStack?.("
-        "{onSelect:()=>A.refetch()})??null,"
-        "(0,$.jsxs)(`div`,{className:"
-        "globalThis.CodexMuxProfileAvatarStack?"
-        "`hidden`:`relative mb-4 size-20`,children:[",
-        1,
-    )
+    if source_build == BUILD_26_803:
+        profile_avatar_anchor = (
+            "children:[(0,$.jsxs)(`div`,{className:`relative mb-4 size-20`,"
+            "children:["
+        )
+        if profile_bundle.count(profile_avatar_anchor) != 1:
+            raise RuntimeError("could not find the native Profile avatar")
+        profile_bundle = profile_bundle.replace(
+            profile_avatar_anchor,
+            "children:[globalThis.CodexMuxProfileAvatarStack?.("
+            "{onSelect:()=>A.refetch()})??null,"
+            "(0,$.jsxs)(`div`,{className:"
+            "globalThis.CodexMuxProfileAvatarStack?"
+            "`hidden`:`relative mb-4 size-20`,children:[",
+            1,
+        )
 
-    profile_name_anchor = "className:`flex w-full justify-center`"
-    if profile_bundle.count(profile_name_anchor) != 1:
-        raise RuntimeError("could not find the native Profile display name")
-    profile_bundle = profile_bundle.replace(
-        profile_name_anchor,
-        "className:globalThis.__codexMuxSelectedProfileAccountId&&!A.isFetching?"
-        "`flex w-full justify-center`:`hidden`",
-        1,
-    )
-    profile_identity_anchor = (
-        "className:`mt-1 flex min-h-7 items-center gap-1.5 text-base leading-5 "
-        "font-normal text-token-text-tertiary`"
-    )
-    if profile_bundle.count(profile_identity_anchor) != 1:
-        raise RuntimeError("could not find the native Profile username and plan badge")
-    profile_bundle = profile_bundle.replace(
-        profile_identity_anchor,
-        "className:globalThis.__codexMuxSelectedProfileAccountId&&!A.isFetching?"
-        "`mt-1 flex min-h-7 items-center gap-1.5 text-base leading-5 font-normal "
-        "text-token-text-tertiary`:`hidden`",
-        1,
-    )
+        profile_name_anchor = "className:`flex w-full justify-center`"
+        if profile_bundle.count(profile_name_anchor) != 1:
+            raise RuntimeError("could not find the native Profile display name")
+        profile_bundle = profile_bundle.replace(
+            profile_name_anchor,
+            "className:globalThis.__codexMuxSelectedProfileAccountId&&!A.isFetching?"
+            "`flex w-full justify-center`:`hidden`",
+            1,
+        )
+        profile_identity_anchor = (
+            "className:`mt-1 flex min-h-7 items-center gap-1.5 text-base leading-5 "
+            "font-normal text-token-text-tertiary`"
+        )
+        if profile_bundle.count(profile_identity_anchor) != 1:
+            raise RuntimeError(
+                "could not find the native Profile username and plan badge"
+            )
+        profile_bundle = profile_bundle.replace(
+            profile_identity_anchor,
+            "className:globalThis.__codexMuxSelectedProfileAccountId&&!A.isFetching?"
+            "`mt-1 flex min-h-7 items-center gap-1.5 text-base leading-5 font-normal "
+            "text-token-text-tertiary`:`hidden`",
+            1,
+        )
+    else:
+        profile_identity_anchor = (
+            ",Jt;t[62]!==Gt||t[63]!==qt?"
+            "(Jt=(0,$.jsx)(`section`,{\"aria-busy\":Gt,"
+            "className:`flex flex-col items-center`,children:qt}),"
+            "t[62]=Gt,t[63]=qt,t[64]=Jt):Jt=t[64];"
+        )
+        if profile_bundle.count(profile_identity_anchor) != 1:
+            raise RuntimeError("could not find the native Profile identity section")
+        profile_bundle = profile_bundle.replace(
+            profile_identity_anchor,
+            ",Jt=globalThis.CodexMuxProfileAvatarStack?.("
+            "{onSelect:()=>M.refetch()})??(0,$.jsx)(`section`,{"
+            "\"aria-busy\":Gt,className:`flex flex-col items-center`,children:qt});",
+            1,
+        )
     profile_bundle_path.write_text(profile_bundle, encoding="utf-8")
 
     plugin_scope_anchor = "action:F,children:w})"
@@ -962,7 +1141,11 @@ def patch_renderer(extracted: Path, token: str) -> None:
     )
     plugin_bundle_path.write_text(plugin_bundle, encoding="utf-8")
 
-    thread_bundles = list((webview / "assets").glob("local-conversation-thread-*.js"))
+    thread_bundles = [
+        path
+        for path in (webview / "assets").glob("local-conversation-thread-*.js")
+        if "-turn-entries-" not in path.name
+    ]
     if len(thread_bundles) != 1:
         raise RuntimeError(
             f"expected one local conversation renderer bundle, found {len(thread_bundles)}"
@@ -976,7 +1159,28 @@ def patch_renderer(extracted: Path, token: str) -> None:
         "__CODEX_MUX_CONTROL_PORT__", str(CONTROL_PORT)
     )
     thread_component = thread_component.replace("__CODEX_MUX_CONTROL_TOKEN__", token)
-    thread_component_anchor = "function bE(){let e=(0,wE.c)(57)"
+    if source_build == BUILD_26_803:
+        thread_component_anchor = "function bE(){let e=(0,wE.c)(57)"
+        summary_children_anchor = "children:[c,l,u,d,f,p,m,h,g,_,v,y,b,x]"
+        summary_children_replacement = (
+            "children:[c,l,u,d,f,(0,zE.jsx)(CodexMuxThreadSubscription,{}),"
+            "p,m,h,g,_,v,y,b,x]"
+        )
+    else:
+        thread_component_anchor = "function xE(e){let t=(0,wE.c)(32)"
+        thread_component_replacements = {
+            "TE.use": "dE.use",
+            "zE": "TE",
+            "K.Section": "Z.Section",
+            "$n(sr)": "Xn(ec)",
+        }
+        for original, replacement in thread_component_replacements.items():
+            thread_component = thread_component.replace(original, replacement)
+        summary_children_anchor = "children:[l,u,d,f,p,m,h,g,_,v,y,b,x,S]"
+        summary_children_replacement = (
+            "children:[l,u,d,f,(0,TE.jsx)(CodexMuxThreadSubscription,{}),"
+            "p,m,h,g,_,v,y,b,x,S]"
+        )
     if thread_bundle.count(thread_component_anchor) != 1:
         raise RuntimeError("could not find the native thread summary sources component")
     thread_bundle = thread_bundle.replace(
@@ -984,19 +1188,20 @@ def patch_renderer(extracted: Path, token: str) -> None:
         thread_component + "\n" + thread_component_anchor,
         1,
     )
-    summary_children_anchor = "children:[c,l,u,d,f,p,m,h,g,_,v,y,b,x]"
     if thread_bundle.count(summary_children_anchor) != 1:
         raise RuntimeError("could not find the native thread summary section list")
     thread_bundle = thread_bundle.replace(
         summary_children_anchor,
-        "children:[c,l,u,d,f,(0,zE.jsx)(CodexMuxThreadSubscription,{}),p,m,h,g,_,v,y,b,x]",
+        summary_children_replacement,
         1,
     )
     thread_bundle_path.write_text(thread_bundle, encoding="utf-8")
 
 
 def patch_desktop_profile(
-    extracted: Path, installed_computer_use_app: Path
+    extracted: Path,
+    installed_computer_use_app: Path,
+    source_build: tuple[str, str],
 ) -> None:
     """Give the copied Electron app its own user-data and single-instance scope."""
     bootstrap_files = list((extracted / ".vite" / "build").glob("bootstrap-*.js"))
@@ -1034,7 +1239,11 @@ def patch_desktop_profile(
     # The copied app must never replace itself with an unpatched official update.
     updater_pattern = re.compile(
         r"await [A-Za-z_$][\w$]*\.initialize\(\);"
-        r"(?=try\{let\{runMainAppStartup:)"
+        + (
+            r"(?=try\{let\{runMainAppStartup:)"
+            if source_build == BUILD_26_803
+            else r"(?=let\{runMainAppStartup:)"
+        )
     )
     bootstrap, updater_replacements = updater_pattern.subn("", bootstrap, count=1)
     if updater_replacements != 1:
@@ -1156,9 +1365,10 @@ def patch_app(
         source_info = plistlib.load(handle)
     source_version = str(source_info.get("CFBundleShortVersionString", "unknown"))
     source_build = str(source_info.get("CFBundleVersion", "unknown"))
+    source_build_key = (source_version, source_build)
     source_asar = source / "Contents" / "Resources" / "app.asar"
     source_asar_hash = hashlib.sha256(source_asar.read_bytes()).hexdigest()
-    expected_asar_hash = TESTED_SOURCE_BUILDS.get((source_version, source_build))
+    expected_asar_hash = TESTED_SOURCE_BUILDS.get(source_build_key)
     print(
         f"Source ChatGPT version: {source_version} ({source_build}), "
         f"app.asar {source_asar_hash}"
@@ -1210,9 +1420,11 @@ def patch_app(
         original_asar = resources / "app.asar"
         print("Patching desktop profile and renderer…")
         run([str(asar), "extract", str(original_asar), str(extracted)])
-        patch_asar_computer_use_identity(extracted)
-        patch_desktop_profile(extracted, installed_computer_use_app)
-        patch_renderer(extracted, token)
+        patch_asar_computer_use_identity(extracted, source_build_key)
+        patch_desktop_profile(
+            extracted, installed_computer_use_app, source_build_key
+        )
+        patch_renderer(extracted, token, source_build_key)
         sign_native_code_tree(extracted, signing_identity)
         repacked_asar = temporary_path / "app.asar"
         run(
@@ -1252,7 +1464,12 @@ def patch_app(
 
         patch_info_plist(staged_app, original_asar, team_identifier)
         print(f"Signing independent app copy with {signing_identity}…")
-        sign_independent_app(staged_app, signing_identity, team_identifier)
+        sign_independent_app(
+            staged_app,
+            signing_identity,
+            team_identifier,
+            source_build_key,
+        )
         verify_signed_code(
             staged_app,
             DESKTOP_BUNDLE_IDENTIFIER,
