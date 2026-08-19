@@ -137,10 +137,22 @@ def resolve_signing_identity(allow_adhoc: bool) -> str:
 def signing_team_identifier(identity: str) -> str | None:
     if identity == "-":
         return None
-    match = re.search(r"\(([A-Z0-9]{10})\)$", identity)
+    certificate = subprocess.run(
+        ["security", "find-certificate", "-c", identity, "-p"],
+        check=True,
+        stdout=subprocess.PIPE,
+    )
+    subject = subprocess.run(
+        ["openssl", "x509", "-noout", "-subject", "-nameopt", "RFC2253"],
+        check=True,
+        input=certificate.stdout,
+        stdout=subprocess.PIPE,
+        text=False,
+    ).stdout.decode("utf-8", errors="strict")
+    match = re.search(r"(?:^|,)OU=([A-Z0-9]{10})(?:,|$)", subject)
     if match is None:
         raise RuntimeError(
-            "the signing identity must end with its 10-character Apple team ID"
+            f"could not read the Apple team ID from signing identity {identity!r}"
         )
     return match.group(1)
 
@@ -1385,7 +1397,7 @@ def patch_app(
             file=sys.stderr,
         )
 
-    for tool in ("codesign", "ditto", "go", "npm", "security", "xcrun"):
+    for tool in ("codesign", "ditto", "go", "npm", "openssl", "security", "xcrun"):
         require_tool(tool)
     asar = ensure_asar_tool()
     token = load_or_create_token()

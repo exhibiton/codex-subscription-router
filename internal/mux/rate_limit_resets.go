@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/b-nnett/codex-subscription-router/internal/state"
+	"github.com/exhibiton/codex-subscription-router/internal/state"
 )
 
 const (

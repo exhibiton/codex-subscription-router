@@ -18,10 +18,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/b-nnett/codex-subscription-router/internal/control"
-	"github.com/b-nnett/codex-subscription-router/internal/mux"
-	"github.com/b-nnett/codex-subscription-router/internal/protocol"
-	"github.com/b-nnett/codex-subscription-router/internal/state"
+	"github.com/exhibiton/codex-subscription-router/internal/control"
+	"github.com/exhibiton/codex-subscription-router/internal/mux"
+	"github.com/exhibiton/codex-subscription-router/internal/protocol"
+	"github.com/exhibiton/codex-subscription-router/internal/state"
 )
 
 const defaultControlPort = 48123

@@ -5,6 +5,8 @@ this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-08-19
+
 ### Added
 
 - One-command installer with safe source updates, prerequisite checks, signed
@@ -18,6 +20,8 @@ this project uses [Semantic Versioning](https://semver.org/).
 
 - Ad-hoc builds now remove the team-restricted push-notification entitlement so
   macOS can launch the independently signed Electron runtime.
+- Team-backed builds now read the Apple team identifier from the signing
+  certificate instead of mistaking the certificate name suffix for the team.
 
 ## [0.1.0] - 2026-08-15
 
@@ -34,5 +38,6 @@ this project uses [Semantic Versioning](https://semver.org/).
 - Loopback-only, token-authenticated diagnostic UI states.
 - Source-only CI, draft release automation, security documentation, and smoke tests.
 
-[Unreleased]: https://github.com/b-nnett/codex-subscription-router/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/b-nnett/codex-subscription-router/releases/tag/v0.1.0
+[Unreleased]: https://github.com/exhibiton/codex-subscription-router/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/exhibiton/codex-subscription-router/releases/tag/v0.1.1
+[0.1.0]: https://github.com/exhibiton/codex-subscription-router/releases/tag/v0.1.0

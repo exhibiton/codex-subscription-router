@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/b-nnett/codex-subscription-router/internal/mux"
+	"github.com/exhibiton/codex-subscription-router/internal/mux"
 )
 
 type Server struct {
